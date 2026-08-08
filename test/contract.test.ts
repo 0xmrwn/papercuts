@@ -12,12 +12,14 @@ const runtimeEnvironmentKeys = [
   "CLAUDE_CONFIG_DIR",
   "CLAUDE_CODE_CHILD_SESSION",
   "CLAUDE_CODE_ENTRYPOINT",
+  "CLAUDE_CODE_EFFORT_LEVEL",
   "CLAUDE_CODE_IS_COWORK",
   "CLAUDE_CODE_SESSION_ID",
   "CODEX_HOME",
   "CODEX_THREAD_ID",
   "PAPERCUTS_HARNESS",
   "PAPERCUTS_MODEL",
+  "PAPERCUTS_REASONING_EFFORT",
   "PAPERCUTS_SESSION_ID",
 ];
 
@@ -66,6 +68,7 @@ function report(home: string, note: string) {
     repository: string;
     harness: string | null;
     model: string | null;
+    reasoningEffort: string | null;
     sessionId: string | null;
   };
 }
@@ -83,6 +86,7 @@ describe("Papercuts CLI contract", () => {
     expect(occurrence.repository).toBe("fixture-repo");
     expect(occurrence.harness).toBeNull();
     expect(occurrence.model).toBeNull();
+    expect(occurrence.reasoningEffort).toBeNull();
     expect(occurrence.sessionId).toBeNull();
     expect((statSync(join(home, "papercuts.sqlite3")).mode & 0o777).toString(8)).toBe("600");
 
@@ -108,6 +112,7 @@ describe("Papercuts CLI contract", () => {
       {
         PAPERCUTS_HARNESS: "fixture-harness",
         PAPERCUTS_MODEL: "fixture-model",
+        PAPERCUTS_REASONING_EFFORT: "fixture-effort",
         PAPERCUTS_SESSION_ID: "fixture-session",
       },
     );
@@ -116,6 +121,7 @@ describe("Papercuts CLI contract", () => {
     expect(output(result).occurrence).toMatchObject({
       harness: "fixture-harness",
       model: "fixture-model",
+      reasoningEffort: "fixture-effort",
       sessionId: "fixture-session",
     });
   });

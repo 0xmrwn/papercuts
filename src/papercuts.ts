@@ -13,6 +13,7 @@ export type Occurrence = {
   repository: string | null;
   harness: string | null;
   model: string | null;
+  reasoningEffort: string | null;
   sessionId: string | null;
   createdAt: string;
 };
@@ -48,6 +49,7 @@ type OccurrenceRow = {
   repository: string | null;
   harness: string | null;
   model: string | null;
+  reasoning_effort: string | null;
   session_id: string | null;
   created_at: string;
 };
@@ -97,6 +99,7 @@ function occurrenceFromRow(row: OccurrenceRow): Occurrence {
     repository: row.repository,
     harness: row.harness,
     model: row.model,
+    reasoningEffort: row.reasoning_effort,
     sessionId: row.session_id,
     createdAt: row.created_at,
   };
@@ -122,7 +125,12 @@ export class Papercuts {
   report(
     note: string,
     repository: string | null,
-    runtimeContext: RuntimeContext = { harness: null, model: null, sessionId: null },
+    runtimeContext: RuntimeContext = {
+      harness: null,
+      model: null,
+      reasoningEffort: null,
+      sessionId: null,
+    },
   ): { occurrence: Occurrence } {
     const normalizedNote = note.trim();
     if (normalizedNote.length < 1 || normalizedNote.length > 320) {
@@ -136,14 +144,25 @@ export class Papercuts {
     const createdAt = new Date().toISOString();
     const harness = this.#normalizeRuntimeValue(runtimeContext.harness, 64);
     const model = this.#normalizeRuntimeValue(runtimeContext.model, 160);
+    const reasoningEffort = this.#normalizeRuntimeValue(runtimeContext.reasoningEffort, 64);
     const sessionId = this.#normalizeRuntimeValue(runtimeContext.sessionId, 160);
     this.#database
       .prepare(
         `INSERT INTO occurrences
-         (id, note, repository, harness, model, session_id, created_at)
-         VALUES ($id, $note, $repository, $harness, $model, $sessionId, $createdAt)`,
+         (id, note, repository, harness, model, reasoning_effort, session_id, created_at)
+         VALUES
+         ($id, $note, $repository, $harness, $model, $reasoningEffort, $sessionId, $createdAt)`,
       )
-      .run({ id, note: normalizedNote, repository, harness, model, sessionId, createdAt });
+      .run({
+        id,
+        note: normalizedNote,
+        repository,
+        harness,
+        model,
+        reasoningEffort,
+        sessionId,
+        createdAt,
+      });
 
     return { occurrence: this.#requireOccurrence(id) };
   }
@@ -175,7 +194,8 @@ export class Papercuts {
         .get(cursor)?.total ?? 0;
     const rows = this.#database
       .query<OccurrenceRow, [number, number, number]>(
-        `SELECT id, sequence, note, repository, harness, model, session_id, created_at
+        `SELECT id, sequence, note, repository, harness, model,
+                reasoning_effort, session_id, created_at
          FROM occurrences WHERE sequence > ? ORDER BY sequence LIMIT ? OFFSET ?`,
       )
       .all(cursor, limit, offset);
@@ -191,7 +211,7 @@ export class Papercuts {
     const deferredRows = this.#database
       .query<OccurrenceRow & { reason: string }, [number, number, number]>(
         `SELECT o.id, o.sequence, o.note, o.repository,
-                o.harness, o.model, o.session_id, o.created_at, d.reason
+                o.harness, o.model, o.reasoning_effort, o.session_id, o.created_at, d.reason
          FROM occurrences o
          JOIN occurrence_dispositions d ON d.occurrence_id = o.id
          WHERE d.kind = 'deferred' AND o.sequence <= ?
@@ -612,7 +632,7 @@ export class Papercuts {
       let userVersion =
         this.#database.query<{ user_version: number }, []>("PRAGMA user_version").get()
           ?.user_version ?? 0;
-      if (userVersion > 2) {
+      if (userVersion > 3) {
         throw new PapercutsError(
           "DATABASE_VERSION_UNSUPPORTED",
           `Database schema version ${userVersion} is newer than this Papercuts build supports`,
@@ -693,6 +713,13 @@ export class Papercuts {
           "ALTER TABLE occurrences ADD COLUMN session_id TEXT CHECK(session_id IS NULL OR length(session_id) BETWEEN 1 AND 160)",
         );
         this.#database.run("PRAGMA user_version = 2");
+        userVersion = 2;
+      }
+      if (userVersion === 2) {
+        this.#database.run(
+          "ALTER TABLE occurrences ADD COLUMN reasoning_effort TEXT CHECK(reasoning_effort IS NULL OR length(reasoning_effort) BETWEEN 1 AND 64)",
+        );
+        this.#database.run("PRAGMA user_version = 3");
       }
     }).immediate();
   }
@@ -757,7 +784,8 @@ export class Papercuts {
   #requireOccurrence(id: string): Occurrence {
     const row = this.#database
       .query<OccurrenceRow, [string]>(
-        `SELECT id, sequence, note, repository, harness, model, session_id, created_at
+        `SELECT id, sequence, note, repository, harness, model,
+                reasoning_effort, session_id, created_at
          FROM occurrences WHERE id = ?`,
       )
       .get(id);

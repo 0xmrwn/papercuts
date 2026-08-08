@@ -11,8 +11,11 @@ import { basename, dirname, join } from "node:path";
 export type RuntimeContext = {
   harness: string | null;
   model: string | null;
+  reasoningEffort: string | null;
   sessionId: string | null;
 };
+
+type RuntimeDetails = Pick<RuntimeContext, "model" | "reasoningEffort">;
 
 export type RuntimeContextOptions = {
   env?: Record<string, string | undefined>;
@@ -22,6 +25,7 @@ export type RuntimeContextOptions = {
 const emptyRuntimeContext: RuntimeContext = {
   harness: null,
   model: null,
+  reasoningEffort: null,
   sessionId: null,
 };
 
@@ -50,6 +54,10 @@ function sessionValue(value: string | undefined): string | null {
 
 function modelValue(value: unknown): string | null {
   return typeof value === "string" ? compactValue(value, 160) : null;
+}
+
+function reasoningEffortValue(value: unknown): string | null {
+  return typeof value === "string" ? compactValue(value, 64) : null;
 }
 
 function safelyClose(file: number | undefined): void {
@@ -149,12 +157,17 @@ function findFiles(
   return files;
 }
 
-function latestCodexModel(path: string): string | null {
+function latestCodexDetails(path: string): RuntimeDetails | null {
   return readRecentJsonLines(path, (record) => {
     if (record.type !== "turn_context") return null;
     const payload = record.payload;
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
-    return modelValue((payload as Record<string, unknown>).model);
+    const values = payload as Record<string, unknown>;
+    const details = {
+      model: modelValue(values.model),
+      reasoningEffort: reasoningEffortValue(values.effort),
+    };
+    return details.model || details.reasoningEffort ? details : null;
   });
 }
 
@@ -164,7 +177,7 @@ function resolveCodex(
 ): RuntimeContext | null {
   if (!env.CODEX_THREAD_ID) return null;
   const sessionId = sessionValue(env.CODEX_THREAD_ID);
-  let model: string | null = null;
+  let details: RuntimeDetails = { model: null, reasoningEffort: null };
 
   if (sessionId) {
     const codexHome = env.CODEX_HOME?.trim() || join(homeDirectory, ".codex");
@@ -174,13 +187,13 @@ function resolveCodex(
       4,
       1,
     )[0];
-    if (transcript) model = latestCodexModel(transcript);
+    if (transcript) details = latestCodexDetails(transcript) ?? details;
   }
 
-  return { harness: "codex", model, sessionId };
+  return { harness: "codex", ...details, sessionId };
 }
 
-function latestClaudeModel(path: string, sessionId: string): string | null {
+function latestClaudeDetails(path: string, sessionId: string): RuntimeDetails | null {
   return readRecentJsonLines(path, (record) => {
     if (record.type !== "assistant") return null;
     const recordSession = sessionValue(
@@ -193,7 +206,11 @@ function latestClaudeModel(path: string, sessionId: string): string | null {
     if (recordSession && recordSession !== sessionId) return null;
     const message = record.message;
     if (!message || typeof message !== "object" || Array.isArray(message)) return null;
-    return modelValue((message as Record<string, unknown>).model);
+    const details = {
+      model: modelValue((message as Record<string, unknown>).model),
+      reasoningEffort: reasoningEffortValue(record.effort),
+    };
+    return details.model || details.reasoningEffort ? details : null;
   });
 }
 
@@ -223,7 +240,7 @@ function findClaudeTranscript(
   );
 }
 
-function coworkMetadataModel(homeDirectory: string, sessionId: string): string | null {
+function coworkMetadataDetails(homeDirectory: string, sessionId: string): RuntimeDetails | null {
   const root = join(
     homeDirectory,
     "Library",
@@ -250,7 +267,12 @@ function coworkMetadataModel(homeDirectory: string, sessionId: string): string |
       if (values.cliSessionId !== sessionId) continue;
 
       const auditPath = join(dirname(path), basename(path, ".json"), "audit.jsonl");
-      return latestClaudeModel(auditPath, sessionId) ?? modelValue(values.model);
+      return (
+        latestClaudeDetails(auditPath, sessionId) ?? {
+          model: modelValue(values.model),
+          reasoningEffort: null,
+        }
+      );
     } catch {
       // Stale or partially written Claude Desktop state is expected and ignored.
     }
@@ -304,17 +326,23 @@ function resolveClaude(
       : "claude-code";
   const sessionId = sessionValue(env.CLAUDE_CODE_SESSION_ID);
   if (!sessionId || isEnabled(env.CLAUDE_CODE_CHILD_SESSION)) {
-    return { harness, model: null, sessionId };
+    return { harness, model: null, reasoningEffort: null, sessionId };
   }
 
   const transcript = findClaudeTranscript(env, homeDirectory, sessionId);
-  const model = cowork
-    ? coworkMetadataModel(homeDirectory, sessionId) ??
-      (transcript ? latestClaudeModel(transcript, sessionId) : null)
-    : transcript
-      ? latestClaudeModel(transcript, sessionId)
-      : null;
-  return { harness, model, sessionId };
+  const transcriptDetails = transcript ? latestClaudeDetails(transcript, sessionId) : null;
+  const primaryDetails = cowork
+    ? coworkMetadataDetails(homeDirectory, sessionId) ?? transcriptDetails
+    : transcriptDetails;
+  return {
+    harness,
+    model: primaryDetails?.model ?? transcriptDetails?.model ?? null,
+    reasoningEffort:
+      primaryDetails?.reasoningEffort ??
+      transcriptDetails?.reasoningEffort ??
+      reasoningEffortValue(env.CLAUDE_CODE_EFFORT_LEVEL),
+    sessionId,
+  };
 }
 
 export function resolveRuntimeContext(options: RuntimeContextOptions = {}): RuntimeContext {
@@ -330,6 +358,8 @@ export function resolveRuntimeContext(options: RuntimeContextOptions = {}): Runt
   return {
     harness: harnessValue(env.PAPERCUTS_HARNESS) ?? detected.harness,
     model: modelValue(env.PAPERCUTS_MODEL) ?? detected.model,
+    reasoningEffort:
+      reasoningEffortValue(env.PAPERCUTS_REASONING_EFFORT) ?? detected.reasoningEffort,
     sessionId: sessionValue(env.PAPERCUTS_SESSION_ID) ?? detected.sessionId,
   };
 }

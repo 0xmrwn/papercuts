@@ -27,8 +27,8 @@ describe("runtime attribution", () => {
       join(home, ".codex", "sessions", "2026", "08", "08", `rollout-now-${sessionId}.jsonl`),
       jsonLines([
         { type: "session_meta", payload: { originator: "Codex Desktop" } },
-        { type: "turn_context", payload: { model: "gpt-5.5" } },
-        { type: "turn_context", payload: { model: "gpt-5.6-sol" } },
+        { type: "turn_context", payload: { model: "gpt-5.5", effort: "high" } },
+        { type: "turn_context", payload: { model: "gpt-5.6-sol", effort: "xhigh" } },
       ]),
     );
 
@@ -37,6 +37,7 @@ describe("runtime attribution", () => {
     ).toEqual({
       harness: "codex",
       model: "gpt-5.6-sol",
+      reasoningEffort: "xhigh",
       sessionId,
     });
   });
@@ -47,9 +48,19 @@ describe("runtime attribution", () => {
     writeFixture(
       join(home, ".claude", "projects", "-fixture", `${sessionId}.jsonl`),
       jsonLines([
-        { type: "assistant", sessionId, message: { model: "claude-sonnet-4-6" } },
+        {
+          type: "assistant",
+          sessionId,
+          effort: "high",
+          message: { model: "claude-sonnet-4-6" },
+        },
         { type: "assistant", sessionId: "another-session", message: { model: "wrong-model" } },
-        { type: "assistant", sessionId, message: { model: "claude-opus-4-8" } },
+        {
+          type: "assistant",
+          sessionId,
+          effort: "xhigh",
+          message: { model: "claude-opus-4-8" },
+        },
       ]),
     );
 
@@ -63,7 +74,12 @@ describe("runtime attribution", () => {
         },
         homeDirectory: home,
       }),
-    ).toEqual({ harness: "claude-code", model: "claude-opus-4-8", sessionId });
+    ).toEqual({
+      harness: "claude-code",
+      model: "claude-opus-4-8",
+      reasoningEffort: "xhigh",
+      sessionId,
+    });
   });
 
   test("Claude Code inside Desktop is distinct from the Cowork mode", () => {
@@ -72,7 +88,12 @@ describe("runtime attribution", () => {
     writeFixture(
       join(home, ".claude", "projects", "-fixture", `${codeSession}.jsonl`),
       jsonLines([
-        { type: "assistant", sessionId: codeSession, message: { model: "claude-sonnet-4-6" } },
+        {
+          type: "assistant",
+          sessionId: codeSession,
+          effort: "medium",
+          message: { model: "claude-sonnet-4-6" },
+        },
       ]),
     );
     expect(
@@ -87,6 +108,7 @@ describe("runtime attribution", () => {
     ).toEqual({
       harness: "claude-code-desktop",
       model: "claude-sonnet-4-6",
+      reasoningEffort: "medium",
       sessionId: codeSession,
     });
 
@@ -121,6 +143,7 @@ describe("runtime attribution", () => {
         env: {
           CLAUDECODE: "1",
           CLAUDE_CODE_ENTRYPOINT: "local-agent",
+          CLAUDE_CODE_EFFORT_LEVEL: "high",
           CLAUDE_CODE_IS_COWORK: "1",
           CLAUDE_CODE_SESSION_ID: coworkSession,
         },
@@ -129,8 +152,21 @@ describe("runtime attribution", () => {
     ).toEqual({
       harness: "claude-cowork",
       model: "claude-opus-4-8",
+      reasoningEffort: "high",
       sessionId: coworkSession,
     });
+
+    expect(
+      resolveRuntimeContext({
+        env: {
+          CLAUDECODE: "1",
+          CLAUDE_CODE_ENTRYPOINT: "local-agent",
+          CLAUDE_CODE_IS_COWORK: "1",
+          CLAUDE_CODE_SESSION_ID: coworkSession,
+        },
+        homeDirectory: home,
+      }),
+    ).toMatchObject({ harness: "claude-cowork", reasoningEffort: null });
   });
 
   test("Claude child sessions retain identity but do not borrow the parent model", () => {
@@ -139,7 +175,7 @@ describe("runtime attribution", () => {
     writeFixture(
       join(home, ".claude", "projects", "-fixture", `${sessionId}.jsonl`),
       jsonLines([
-        { type: "assistant", sessionId, message: { model: "parent-model" } },
+        { type: "assistant", sessionId, effort: "max", message: { model: "parent-model" } },
       ]),
     );
 
@@ -152,7 +188,7 @@ describe("runtime attribution", () => {
         },
         homeDirectory: home,
       }),
-    ).toEqual({ harness: "claude-code", model: null, sessionId });
+    ).toEqual({ harness: "claude-code", model: null, reasoningEffort: null, sessionId });
   });
 
   test("explicit fields override detection and malformed state fails open", () => {
@@ -163,6 +199,7 @@ describe("runtime attribution", () => {
           CODEX_THREAD_ID: "missing-transcript",
           PAPERCUTS_HARNESS: "operator-harness",
           PAPERCUTS_MODEL: "operator-model",
+          PAPERCUTS_REASONING_EFFORT: "operator-effort",
           PAPERCUTS_SESSION_ID: "operator-session",
         },
         homeDirectory: home,
@@ -170,6 +207,7 @@ describe("runtime attribution", () => {
     ).toEqual({
       harness: "operator-harness",
       model: "operator-model",
+      reasoningEffort: "operator-effort",
       sessionId: "operator-session",
     });
 
@@ -178,7 +216,7 @@ describe("runtime attribution", () => {
         env: { CODEX_THREAD_ID: "../../unsafe", PAPERCUTS_MODEL: "\u0000invalid" },
         homeDirectory: home,
       }),
-    ).toEqual({ harness: "codex", model: null, sessionId: null });
+    ).toEqual({ harness: "codex", model: null, reasoningEffort: null, sessionId: null });
   });
 
   test("schema v1 migrates transactionally and leaves historical attribution unknown", () => {
@@ -206,6 +244,7 @@ describe("runtime attribution", () => {
     const created = papercuts.report("New attributed friction.", "fixture-repo", {
       harness: "codex",
       model: "gpt-5.6-sol",
+      reasoningEffort: "xhigh",
       sessionId: "new-session",
     }).occurrence;
     papercuts.close();
@@ -213,20 +252,92 @@ describe("runtime attribution", () => {
     expect(created).toMatchObject({
       harness: "codex",
       model: "gpt-5.6-sol",
+      reasoningEffort: "xhigh",
       sessionId: "new-session",
     });
     const migrated = new Database(databasePath, { strict: true });
     expect(
       migrated
         .query<
-          { harness: string | null; model: string | null; session_id: string | null },
+          {
+            harness: string | null;
+            model: string | null;
+            reasoning_effort: string | null;
+            session_id: string | null;
+          },
           []
-        >("SELECT harness, model, session_id FROM occurrences WHERE id = 'occ_legacy'")
+        >(
+          "SELECT harness, model, reasoning_effort, session_id FROM occurrences WHERE id = 'occ_legacy'",
+        )
         .get(),
-    ).toEqual({ harness: null, model: null, session_id: null });
+    ).toEqual({ harness: null, model: null, reasoning_effort: null, session_id: null });
     expect(
       migrated.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version,
-    ).toBe(2);
+    ).toBe(3);
+    migrated.close();
+  });
+
+  test("schema v2 adds reasoning effort without rewriting existing attribution", () => {
+    const home = fixtureHome();
+    const databasePath = join(home, "papercuts.sqlite3");
+    const versionTwo = new Database(databasePath, { create: true, strict: true });
+    versionTwo.run(`
+      CREATE TABLE occurrences (
+        sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+        id TEXT NOT NULL UNIQUE,
+        note TEXT NOT NULL CHECK(length(note) BETWEEN 1 AND 320),
+        repository TEXT,
+        created_at TEXT NOT NULL,
+        harness TEXT,
+        model TEXT,
+        session_id TEXT
+      ) STRICT
+    `);
+    versionTwo
+      .prepare(
+        `INSERT INTO occurrences
+         (id, note, repository, created_at, harness, model, session_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        "occ_v2",
+        "Version two controlled friction.",
+        "fixture-repo",
+        "2026-08-08T00:00:00Z",
+        "codex",
+        "gpt-5.6-sol",
+        "fixture-session",
+      );
+    versionTwo.run("PRAGMA user_version = 2");
+    versionTwo.close();
+
+    const papercuts = new Papercuts(databasePath);
+    papercuts.close();
+
+    const migrated = new Database(databasePath, { strict: true });
+    expect(
+      migrated
+        .query<
+          {
+            harness: string;
+            model: string;
+            reasoning_effort: string | null;
+            session_id: string;
+          },
+          []
+        >(
+          "SELECT harness, model, reasoning_effort, session_id FROM occurrences WHERE id = 'occ_v2'",
+        )
+        .get(),
+    ).toEqual({
+      harness: "codex",
+      model: "gpt-5.6-sol",
+      reasoning_effort: null,
+      session_id: "fixture-session",
+    });
+    expect(
+      migrated.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version,
+    ).toBe(3);
     migrated.close();
   });
 });
