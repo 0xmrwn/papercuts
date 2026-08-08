@@ -17,8 +17,9 @@ import {
   ticketLinkOutput,
 } from "./contracts";
 import { Papercuts, PapercutsError, type ClusterStatus } from "./papercuts";
+import { resolveRuntimeContext } from "./runtime-context";
 
-const version = "0.1.0";
+const version = "0.2.0";
 const unsupportedFrameworkCommands = new Set(["completions", "mcp", "skill", "skills"]);
 const globalOptionsWithValues = new Set([
   "--filter-output",
@@ -277,7 +278,7 @@ const cli = Cli.create("papercuts", {
       'Example: papercuts report "Focused tests resolved paths from a hidden nested cwd; using the nested path worked."',
     run(context) {
       return runWithPapercuts(context, (papercuts) =>
-        papercuts.report(context.args.note, discoverRepository()),
+        papercuts.report(context.args.note, discoverRepository(), resolveRuntimeContext()),
       );
     },
   })

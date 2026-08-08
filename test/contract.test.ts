@@ -6,12 +6,37 @@ import { join } from "node:path";
 const projectRoot = join(import.meta.dir, "..");
 const sourceCli = join(projectRoot, "src", "cli.ts");
 
-function invoke(args: string[], home = mkdtempSync(join(tmpdir(), "papercuts-test-"))) {
+const runtimeEnvironmentKeys = [
+  "AI_AGENT",
+  "CLAUDECODE",
+  "CLAUDE_CONFIG_DIR",
+  "CLAUDE_CODE_CHILD_SESSION",
+  "CLAUDE_CODE_ENTRYPOINT",
+  "CLAUDE_CODE_IS_COWORK",
+  "CLAUDE_CODE_SESSION_ID",
+  "CODEX_HOME",
+  "CODEX_THREAD_ID",
+  "PAPERCUTS_HARNESS",
+  "PAPERCUTS_MODEL",
+  "PAPERCUTS_SESSION_ID",
+];
+
+function cleanEnvironment(overrides: Record<string, string> = {}): Record<string, string> {
+  const environment = { ...process.env } as Record<string, string>;
+  for (const key of runtimeEnvironmentKeys) delete environment[key];
+  return { ...environment, ...overrides };
+}
+
+function invoke(
+  args: string[],
+  home = mkdtempSync(join(tmpdir(), "papercuts-test-")),
+  environment: Record<string, string> = {},
+) {
   const result = Bun.spawnSync({
     cmd: [process.execPath, sourceCli, ...args],
     cwd: projectRoot,
     env: {
-      ...process.env,
+      ...cleanEnvironment(environment),
       PAPERCUTS_HOME: home,
       PAPERCUTS_REPOSITORY: "fixture-repo",
     },
@@ -39,6 +64,9 @@ function report(home: string, note: string) {
     cursor: number;
     note: string;
     repository: string;
+    harness: string | null;
+    model: string | null;
+    sessionId: string | null;
   };
 }
 
@@ -53,6 +81,9 @@ describe("Papercuts CLI contract", () => {
     expect(occurrence.id).toStartWith("occ_");
     expect(occurrence.cursor).toBe(1);
     expect(occurrence.repository).toBe("fixture-repo");
+    expect(occurrence.harness).toBeNull();
+    expect(occurrence.model).toBeNull();
+    expect(occurrence.sessionId).toBeNull();
     expect((statSync(join(home, "papercuts.sqlite3")).mode & 0o777).toString(8)).toBe("600");
 
     const invalid = invoke(["report", "x".repeat(321)], home);
@@ -65,6 +96,28 @@ describe("Papercuts CLI contract", () => {
     expect(contract.args.additionalProperties).toBe(false);
     expect(contract.args.properties.note.maxLength).toBe(320);
     expect(contract.output.additionalProperties).toBe(false);
+    expect(contract.output.properties.occurrence.properties.harness.anyOf).toContainEqual({
+      type: "null",
+    });
+  });
+
+  test("report persists explicit runtime attribution without expanding the command surface", () => {
+    const result = invoke(
+      ["report", "A valid attributed occurrence."],
+      mkdtempSync(join(tmpdir(), "papercuts-test-")),
+      {
+        PAPERCUTS_HARNESS: "fixture-harness",
+        PAPERCUTS_MODEL: "fixture-model",
+        PAPERCUTS_SESSION_ID: "fixture-session",
+      },
+    );
+
+    expect(result.exitCode).toBe(0);
+    expect(output(result).occurrence).toMatchObject({
+      harness: "fixture-harness",
+      model: "fixture-model",
+      sessionId: "fixture-session",
+    });
   });
 
   test("help is layered and exact examples remain valid despite Incur rendering limitations", () => {
@@ -265,7 +318,11 @@ describe("Papercuts CLI contract", () => {
           String(cursor),
         ],
         cwd: projectRoot,
-        env: { ...process.env, PAPERCUTS_HOME: home, PAPERCUTS_REPOSITORY: "fixture-repo" },
+        env: {
+          ...cleanEnvironment(),
+          PAPERCUTS_HOME: home,
+          PAPERCUTS_REPOSITORY: "fixture-repo",
+        },
         stdout: "pipe",
         stderr: "pipe",
       }),
@@ -291,7 +348,11 @@ describe("Papercuts CLI contract", () => {
       Bun.spawn({
         cmd: [process.execPath, sourceCli, "report", `Concurrent first report ${index + 1}.`],
         cwd: projectRoot,
-        env: { ...process.env, PAPERCUTS_HOME: home, PAPERCUTS_REPOSITORY: "fixture-repo" },
+        env: {
+          ...cleanEnvironment(),
+          PAPERCUTS_HOME: home,
+          PAPERCUTS_REPOSITORY: "fixture-repo",
+        },
         stdout: "pipe",
         stderr: "pipe",
       }),

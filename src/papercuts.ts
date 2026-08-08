@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import { chmodSync, existsSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
+import type { RuntimeContext } from "./runtime-context";
 
 export type ClusterStatus = "open" | "ticketed" | "dismissed";
 export type DispositionKind = "dismissed" | "deferred";
@@ -10,6 +11,9 @@ export type Occurrence = {
   cursor: number;
   note: string;
   repository: string | null;
+  harness: string | null;
+  model: string | null;
+  sessionId: string | null;
   createdAt: string;
 };
 
@@ -42,6 +46,9 @@ type OccurrenceRow = {
   sequence: number;
   note: string;
   repository: string | null;
+  harness: string | null;
+  model: string | null;
+  session_id: string | null;
   created_at: string;
 };
 
@@ -88,6 +95,9 @@ function occurrenceFromRow(row: OccurrenceRow): Occurrence {
     cursor: row.sequence,
     note: row.note,
     repository: row.repository,
+    harness: row.harness,
+    model: row.model,
+    sessionId: row.session_id,
     createdAt: row.created_at,
   };
 }
@@ -109,7 +119,11 @@ export class Papercuts {
     this.#database.close();
   }
 
-  report(note: string, repository: string | null): { occurrence: Occurrence } {
+  report(
+    note: string,
+    repository: string | null,
+    runtimeContext: RuntimeContext = { harness: null, model: null, sessionId: null },
+  ): { occurrence: Occurrence } {
     const normalizedNote = note.trim();
     if (normalizedNote.length < 1 || normalizedNote.length > 320) {
       throw new PapercutsError(
@@ -120,11 +134,16 @@ export class Papercuts {
 
     const id = `occ_${crypto.randomUUID()}`;
     const createdAt = new Date().toISOString();
+    const harness = this.#normalizeRuntimeValue(runtimeContext.harness, 64);
+    const model = this.#normalizeRuntimeValue(runtimeContext.model, 160);
+    const sessionId = this.#normalizeRuntimeValue(runtimeContext.sessionId, 160);
     this.#database
       .prepare(
-        "INSERT INTO occurrences (id, note, repository, created_at) VALUES ($id, $note, $repository, $createdAt)",
+        `INSERT INTO occurrences
+         (id, note, repository, harness, model, session_id, created_at)
+         VALUES ($id, $note, $repository, $harness, $model, $sessionId, $createdAt)`,
       )
-      .run({ id, note: normalizedNote, repository, createdAt });
+      .run({ id, note: normalizedNote, repository, harness, model, sessionId, createdAt });
 
     return { occurrence: this.#requireOccurrence(id) };
   }
@@ -156,7 +175,7 @@ export class Papercuts {
         .get(cursor)?.total ?? 0;
     const rows = this.#database
       .query<OccurrenceRow, [number, number, number]>(
-        `SELECT id, sequence, note, repository, created_at
+        `SELECT id, sequence, note, repository, harness, model, session_id, created_at
          FROM occurrences WHERE sequence > ? ORDER BY sequence LIMIT ? OFFSET ?`,
       )
       .all(cursor, limit, offset);
@@ -171,7 +190,8 @@ export class Papercuts {
         .get(cursor)?.total ?? 0;
     const deferredRows = this.#database
       .query<OccurrenceRow & { reason: string }, [number, number, number]>(
-        `SELECT o.id, o.sequence, o.note, o.repository, o.created_at, d.reason
+        `SELECT o.id, o.sequence, o.note, o.repository,
+                o.harness, o.model, o.session_id, o.created_at, d.reason
          FROM occurrences o
          JOIN occurrence_dispositions d ON d.occurrence_id = o.id
          WHERE d.kind = 'deferred' AND o.sequence <= ?
@@ -588,72 +608,100 @@ export class Papercuts {
     const journalMode =
       this.#database.query<{ journal_mode: string }, []>("PRAGMA journal_mode").get()?.journal_mode;
     if (journalMode !== "wal") this.#database.run("PRAGMA journal_mode = WAL");
-    const userVersion =
-      this.#database.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version ?? 0;
-    if (userVersion > 1) {
-      throw new PapercutsError(
-        "DATABASE_VERSION_UNSUPPORTED",
-        `Database schema version ${userVersion} is newer than this Papercuts build supports`,
-        3,
-      );
-    }
-    if (userVersion === 1) return;
-    this.#database.run(`
-      CREATE TABLE IF NOT EXISTS occurrences (
-        sequence INTEGER PRIMARY KEY AUTOINCREMENT,
-        id TEXT NOT NULL UNIQUE,
-        note TEXT NOT NULL CHECK(length(note) BETWEEN 1 AND 320),
-        repository TEXT,
-        created_at TEXT NOT NULL
-      ) STRICT
-    `);
-    this.#database.run(`
-      CREATE TABLE IF NOT EXISTS clusters (
-        id TEXT PRIMARY KEY,
-        title TEXT NOT NULL CHECK(length(title) BETWEEN 1 AND 160),
-        status TEXT NOT NULL CHECK(status IN ('open', 'ticketed', 'dismissed')),
-        dismissal_reason TEXT,
-        merged_into TEXT REFERENCES clusters(id),
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      ) STRICT
-    `);
-    this.#database.run(`
-      CREATE TABLE IF NOT EXISTS cluster_occurrences (
-        cluster_id TEXT NOT NULL REFERENCES clusters(id) ON DELETE CASCADE,
-        occurrence_id TEXT NOT NULL UNIQUE REFERENCES occurrences(id) ON DELETE RESTRICT,
-        added_at TEXT NOT NULL,
-        PRIMARY KEY (cluster_id, occurrence_id)
-      ) STRICT
-    `);
-    this.#database.run(`
-      CREATE TABLE IF NOT EXISTS occurrence_dispositions (
-        occurrence_id TEXT PRIMARY KEY REFERENCES occurrences(id) ON DELETE RESTRICT,
-        kind TEXT NOT NULL CHECK(kind IN ('dismissed', 'deferred')),
-        reason TEXT NOT NULL CHECK(length(reason) BETWEEN 1 AND 320),
-        updated_at TEXT NOT NULL
-      ) STRICT
-    `);
-    this.#database.run(`
-      CREATE TABLE IF NOT EXISTS cluster_tickets (
-        cluster_id TEXT PRIMARY KEY REFERENCES clusters(id) ON DELETE CASCADE,
-        provider TEXT NOT NULL,
-        ticket_id TEXT NOT NULL,
-        url TEXT NOT NULL,
-        linked_at TEXT NOT NULL,
-        UNIQUE(provider, ticket_id)
-      ) STRICT
-    `);
-    this.#database.run(`
-      CREATE TABLE IF NOT EXISTS consumers (
-        id TEXT PRIMARY KEY,
-        cursor INTEGER NOT NULL CHECK(cursor >= 0),
-        updated_at TEXT NOT NULL
-      ) STRICT
-    `);
-    this.#database.run("CREATE INDEX IF NOT EXISTS occurrences_created_at ON occurrences(created_at)");
-    this.#database.run("CREATE INDEX IF NOT EXISTS clusters_status ON clusters(status, updated_at)");
-    this.#database.run("PRAGMA user_version = 1");
+    this.#database.transaction(() => {
+      let userVersion =
+        this.#database.query<{ user_version: number }, []>("PRAGMA user_version").get()
+          ?.user_version ?? 0;
+      if (userVersion > 2) {
+        throw new PapercutsError(
+          "DATABASE_VERSION_UNSUPPORTED",
+          `Database schema version ${userVersion} is newer than this Papercuts build supports`,
+          3,
+        );
+      }
+      if (userVersion === 0) {
+        this.#database.run(`
+          CREATE TABLE IF NOT EXISTS occurrences (
+            sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+            id TEXT NOT NULL UNIQUE,
+            note TEXT NOT NULL CHECK(length(note) BETWEEN 1 AND 320),
+            repository TEXT,
+            created_at TEXT NOT NULL
+          ) STRICT
+        `);
+        this.#database.run(`
+          CREATE TABLE IF NOT EXISTS clusters (
+            id TEXT PRIMARY KEY,
+            title TEXT NOT NULL CHECK(length(title) BETWEEN 1 AND 160),
+            status TEXT NOT NULL CHECK(status IN ('open', 'ticketed', 'dismissed')),
+            dismissal_reason TEXT,
+            merged_into TEXT REFERENCES clusters(id),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+          ) STRICT
+        `);
+        this.#database.run(`
+          CREATE TABLE IF NOT EXISTS cluster_occurrences (
+            cluster_id TEXT NOT NULL REFERENCES clusters(id) ON DELETE CASCADE,
+            occurrence_id TEXT NOT NULL UNIQUE REFERENCES occurrences(id) ON DELETE RESTRICT,
+            added_at TEXT NOT NULL,
+            PRIMARY KEY (cluster_id, occurrence_id)
+          ) STRICT
+        `);
+        this.#database.run(`
+          CREATE TABLE IF NOT EXISTS occurrence_dispositions (
+            occurrence_id TEXT PRIMARY KEY REFERENCES occurrences(id) ON DELETE RESTRICT,
+            kind TEXT NOT NULL CHECK(kind IN ('dismissed', 'deferred')),
+            reason TEXT NOT NULL CHECK(length(reason) BETWEEN 1 AND 320),
+            updated_at TEXT NOT NULL
+          ) STRICT
+        `);
+        this.#database.run(`
+          CREATE TABLE IF NOT EXISTS cluster_tickets (
+            cluster_id TEXT PRIMARY KEY REFERENCES clusters(id) ON DELETE CASCADE,
+            provider TEXT NOT NULL,
+            ticket_id TEXT NOT NULL,
+            url TEXT NOT NULL,
+            linked_at TEXT NOT NULL,
+            UNIQUE(provider, ticket_id)
+          ) STRICT
+        `);
+        this.#database.run(`
+          CREATE TABLE IF NOT EXISTS consumers (
+            id TEXT PRIMARY KEY,
+            cursor INTEGER NOT NULL CHECK(cursor >= 0),
+            updated_at TEXT NOT NULL
+          ) STRICT
+        `);
+        this.#database.run(
+          "CREATE INDEX IF NOT EXISTS occurrences_created_at ON occurrences(created_at)",
+        );
+        this.#database.run(
+          "CREATE INDEX IF NOT EXISTS clusters_status ON clusters(status, updated_at)",
+        );
+        this.#database.run("PRAGMA user_version = 1");
+        userVersion = 1;
+      }
+      if (userVersion === 1) {
+        this.#database.run(
+          "ALTER TABLE occurrences ADD COLUMN harness TEXT CHECK(harness IS NULL OR length(harness) BETWEEN 1 AND 64)",
+        );
+        this.#database.run(
+          "ALTER TABLE occurrences ADD COLUMN model TEXT CHECK(model IS NULL OR length(model) BETWEEN 1 AND 160)",
+        );
+        this.#database.run(
+          "ALTER TABLE occurrences ADD COLUMN session_id TEXT CHECK(session_id IS NULL OR length(session_id) BETWEEN 1 AND 160)",
+        );
+        this.#database.run("PRAGMA user_version = 2");
+      }
+    }).immediate();
+  }
+
+  #normalizeRuntimeValue(value: string | null, maximumLength: number): string | null {
+    const normalized = value?.trim();
+    if (!normalized || normalized.length > maximumLength) return null;
+    if (/[\u0000-\u001f\u007f]/u.test(normalized)) return null;
+    return normalized;
   }
 
   #normalizeReason(reason: string): string {
@@ -709,7 +757,8 @@ export class Papercuts {
   #requireOccurrence(id: string): Occurrence {
     const row = this.#database
       .query<OccurrenceRow, [string]>(
-        "SELECT id, sequence, note, repository, created_at FROM occurrences WHERE id = ?",
+        `SELECT id, sequence, note, repository, harness, model, session_id, created_at
+         FROM occurrences WHERE id = ?`,
       )
       .get(id);
     if (!row) throw new PapercutsError("OCCURRENCE_NOT_FOUND", `Occurrence '${id}' was not found`);
