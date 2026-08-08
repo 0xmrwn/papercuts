@@ -9,8 +9,12 @@ An obstacle whose prevention, earlier discovery, diagnosis, or automatic handlin
 _Avoid_: Any failure, agent mistake, external outage
 
 **Occurrence**:
-An immutable, concise observation of controlled friction recorded during ordinary work. It states the attempted action, the friction, and the recovery or impact without diagnosing a remedy.
+An immutable, concise observation of controlled friction recorded during ordinary work. It states the attempted action, the friction, and the recovery or impact without diagnosing a remedy. Nullable runtime attribution records the reporting harness, model, reasoning effort, and session identity when they can be established without risking the report.
 _Avoid_: Complaint, log entry, issue
+
+**Runtime attribution**:
+Best-effort occurrence metadata linking a report to its agent harness, model, reasoning effort, and session identity. Harness modes remain distinct when their operating context differs, including Claude Code in Claude Desktop and Claude Desktop Cowork. Native values are recorded without inference; attribution failure produces unknown fields and never prevents an occurrence.
+_Avoid_: Telemetry event, transcript copy, required reporting input
 
 **Cluster**:
 A maintainer-curated set of occurrences for which the same controlled change would reasonably address every member. Similar symptoms alone do not establish a cluster.

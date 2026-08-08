@@ -51,6 +51,10 @@ bun run check
 
 `PAPERCUTS_HOME` overrides the data directory. Papercuts creates a missing dedicated directory with mode `0700` but preserves the permissions of an existing directory. `PAPERCUTS_REPOSITORY` overrides the compact repository name captured with a report; otherwise Papercuts uses the current Git root's basename. The SQLite database uses mode `0600`, and its WAL sidecars stay beside it.
 
+Each new occurrence also captures nullable `harness`, `model`, `reasoningEffort`, and `sessionId` fields. Papercuts recognizes Codex, Claude Code, Claude Code inside Claude Desktop, and Claude Desktop's separate Cowork mode as `codex`, `claude-code`, `claude-code-desktop`, and `claude-cowork`. It uses process markers and bounded reads of matching local session state; missing, malformed, or changing harness state leaves fields null and never blocks reporting. Cowork effort remains null unless its process or session state exposes a concrete level, and Claude child sessions deliberately leave model and effort null rather than borrowing parent values. Papercuts stores no transcript content or path.
+
+`PAPERCUTS_HARNESS`, `PAPERCUTS_MODEL`, `PAPERCUTS_REASONING_EFFORT`, and `PAPERCUTS_SESSION_ID` override their individual detected fields. They are an operator escape hatch for an unsupported or changing harness, not additional reporting arguments. The ordinary-agent integration line therefore remains unchanged.
+
 The production stack is Bun, Incur, and `bun:sqlite`, with no ORM. Incur is used only for parsing, validation, schemas, JSON output, and packaging. Its MCP, generated-skill, and unused integration entry points are refused before framework dispatch, although Incur still displays them in root help.
 
 See [CONTEXT.md](./CONTEXT.md) for canonical domain language and the [maintenance skill](./skills/papercuts-maintenance/SKILL.md) for the organization and ticketing workflow.

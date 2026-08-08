@@ -5,6 +5,10 @@ export const occurrenceSchema = z.object({
   cursor: z.number().int().nonnegative(),
   note: z.string().min(1).max(320),
   repository: z.string().nullable(),
+  harness: z.string().min(1).max(64).nullable(),
+  model: z.string().min(1).max(160).nullable(),
+  reasoningEffort: z.string().min(1).max(64).nullable(),
+  sessionId: z.string().min(1).max(160).nullable(),
   createdAt: z.string(),
 });
 
