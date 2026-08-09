@@ -3,6 +3,7 @@
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { Cli, z } from "incur";
+import packageMetadata from "../package.json" with { type: "json" };
 import {
   clusterCreateOutput,
   clusterDismissOutput,
@@ -19,7 +20,7 @@ import {
 import { Papercuts, PapercutsError, type ClusterStatus } from "./papercuts";
 import { resolveRuntimeContext } from "./runtime-context";
 
-const version = "0.2.0";
+const version = packageMetadata.version;
 const unsupportedFrameworkCommands = new Set(["completions", "mcp", "skill", "skills"]);
 const globalOptionsWithValues = new Set([
   "--filter-output",
