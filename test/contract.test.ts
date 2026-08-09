@@ -591,9 +591,13 @@ describe("Papercuts CLI contract", () => {
     expect(commit.changed).toBe(false);
   });
 
-  test("maintenance instructions preserve the ticket and cursor recovery contract", () => {
+  test("maintenance instructions preserve activation, ticket, and cursor contracts", () => {
     const skill = readFileSync(
       join(projectRoot, "skills", "papercuts-maintenance", "SKILL.md"),
+      "utf8",
+    );
+    const metadata = readFileSync(
+      join(projectRoot, "skills", "papercuts-maintenance", "agents", "openai.yaml"),
       "utf8",
     );
 
@@ -611,5 +615,9 @@ describe("Papercuts CLI contract", () => {
     expect(skill).toContain("Ticket and ticket-link failures do not block cursor progress");
     expect(skill).toContain("name the repository in its title or body");
     expect(skill).toContain("specific title naming the controlled surface and friction");
+    expect(skill).toContain("scheduled-task prompt explicitly invokes `$papercuts-maintenance`");
+    expect(skill).toContain("Reporting may be proactive; maintenance never is");
+    expect(metadata).toContain("allow_implicit_invocation: false");
+    expect(metadata).toContain("only when I explicitly request a maintenance review");
   });
 });

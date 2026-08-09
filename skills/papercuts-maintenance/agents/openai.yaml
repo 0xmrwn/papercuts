@@ -1,4 +1,7 @@
 interface:
   display_name: "Papercuts Maintenance"
-  short_description: "Organize friction and reconcile tickets"
-  default_prompt: "Use $papercuts-maintenance to review new occurrences, organize clusters, and reconcile tickets in my chosen issue tracker without repairing anything."
+  short_description: "Review papercuts only when explicitly asked"
+  default_prompt: "Use $papercuts-maintenance only when I explicitly request a maintenance review; organize occurrences and reconcile tickets without repairing anything."
+
+policy:
+  allow_implicit_invocation: false
