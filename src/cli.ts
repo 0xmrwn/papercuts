@@ -198,13 +198,13 @@ const cluster = Cli.create("cluster", {
     description: "Record the single external ticket associated with a cluster.",
     options: z.object({
       id: z.string().describe("Cluster ID"),
-      provider: z.string().trim().min(1).max(64).describe("Ticket provider, such as linear"),
+      provider: z.string().trim().min(1).max(64).describe("Stable ticket-provider name"),
       ticketId: z.string().trim().min(1).max(160).describe("Provider ticket ID"),
       url: z.string().trim().url().max(2048).describe("Ticket URL"),
     }),
     output: ticketLinkOutput,
     hint:
-      "Example: papercuts cluster link-ticket --id clu_123 --provider linear --ticket-id DEV-123 --url https://linear.app/example/issue/DEV-123",
+      "Example: papercuts cluster link-ticket --id clu_123 --provider tracker --ticket-id WORK-123 --url https://tracker.example/issues/WORK-123",
     run(context) {
       return runWithPapercuts(context, (papercuts) =>
         papercuts.linkTicket(context.options.id, {
@@ -298,7 +298,7 @@ const cli = Cli.create("papercuts", {
     output: inboxOutput,
     examples: [
       {
-        options: { consumer: "weekly-linear", limit: 50 },
+        options: { consumer: "weekly", limit: 50 },
         description: "Read the first page without advancing the consumer cursor",
       },
     ],

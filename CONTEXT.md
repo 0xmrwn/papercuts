@@ -43,7 +43,3 @@ _Avoid_: Triage, maintenance
 **Maintenance**:
 The separate workflow that clusters occurrences, assigns dispositions, and creates or updates external tickets. It never repairs the underlying repository or environment.
 _Avoid_: Remediation, repair
-
-**Agent Infrastructure**:
-The fallback ticket destination for cross-cutting, projectless, and unowned-repository friction, including repository-specific friction whose repository has no dedicated project.
-_Avoid_: Miscellaneous, backlog
