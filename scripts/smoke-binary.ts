@@ -18,7 +18,7 @@ function invoke(args: string[]) {
 
 const help = invoke(["--help"]);
 const report = invoke(["report", "A hidden cwd forced a corrected test path."]);
-const inbox = invoke(["inbox", "--consumer", "weekly-linear"]);
+const inbox = invoke(["inbox", "--consumer", "weekly"]);
 const schema = invoke(["report", "--schema", "--format", "json"]);
 const inboxSchema = invoke(["inbox", "--schema", "--format", "json"]);
 const quarantinedCommand = invoke(["mcp", "add"]);

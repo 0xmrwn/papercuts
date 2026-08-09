@@ -137,7 +137,8 @@ describe("Papercuts CLI contract", () => {
     expect(root.stdout).toContain("cluster");
     expect(reportHelp.stdout).toContain('papercuts report "Focused tests');
     expect(createHelp.stdout).toContain("--occurrence occ_1 --occurrence occ_2");
-    expect(ticketHelp.stdout).toContain("--ticket-id DEV-123");
+    expect(ticketHelp.stdout).toContain("--provider tracker");
+    expect(ticketHelp.stdout).toContain("--ticket-id WORK-123");
   });
 
   test("MCP, generated skills, and unused framework integrations are refused before dispatch", () => {
@@ -598,8 +599,15 @@ describe("Papercuts CLI contract", () => {
 
     expect(skill).not.toContain("Use `papercuts --help`");
     expect(skill).not.toContain("Incur");
+    expect(skill).not.toContain("Linear");
+    expect(skill).not.toContain("Agent Infrastructure");
+    expect(skill).not.toContain("weekly-linear");
     expect(skill).toContain("Papercuts-Cluster: <cluster-id>");
     expect(skill).toContain("Papercuts: <occurrence-id>");
+    expect(skill).toContain("authenticated tracker capabilities already available to the agent");
+    expect(skill).toContain("include that choice directly in the scheduled task instructions");
+    expect(skill).toContain("Do not install or configure tracker integrations");
+    expect(skill).toContain("silently substitute another tracker");
     expect(skill).toContain("Ticket and ticket-link failures do not block cursor progress");
     expect(skill).toContain("name the repository in its title or body");
     expect(skill).toContain("specific title naming the controlled surface and friction");
