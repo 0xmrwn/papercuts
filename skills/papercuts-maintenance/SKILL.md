@@ -1,9 +1,11 @@
 ---
 name: papercuts-maintenance
-description: Review Papercuts occurrences in a dedicated manual or scheduled maintenance task. Use to group actionable occurrences into clusters, dismiss or defer noise, create or update tickets in the user's chosen issue tracker, reconcile partial ticket-link failures, and advance the maintenance cursor without performing repairs.
+description: Review Papercuts occurrences only when a user or scheduled task explicitly invokes Papercuts maintenance. Use to group actionable occurrences into clusters, dismiss or defer noise, create or update tickets in the user's chosen issue tracker, reconcile partial ticket-link failures, and advance the maintenance cursor without performing repairs. Never trigger proactively during or after ordinary work, after reporting friction, or merely because occurrences exist.
 ---
 
 # Papercuts maintenance
+
+Run this skill only when the current user request or scheduled-task prompt explicitly invokes `$papercuts-maintenance`. Never start maintenance because ordinary work has finished, because an occurrence was reported, because unreviewed occurrences exist, or by deciding to mine the current session. Reporting may be proactive; maintenance never is.
 
 Use the command forms below and command-level `--help` or `--schema` for mechanics. Use a stable consumer ID such as `weekly` across runs. Do not change an existing consumer ID merely because the chosen tracker changes.
 
