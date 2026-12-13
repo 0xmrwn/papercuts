@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { Cli, z } from "incur";
 import packageMetadata from "../package.json" with { type: "json" };
 import {
@@ -60,15 +60,38 @@ function discoverRepository(): string | null {
   const configured = process.env.PAPERCUTS_REPOSITORY?.trim();
   if (configured) return configured;
 
+  const git = Bun.which("git");
+  if (!git) return null;
+
+  const paths = revParse(git, "--show-toplevel", "--git-dir", "--git-common-dir")?.split("\n");
+  if (!paths) return null;
+
+  // rev-parse prints raw paths, so ask for each path separately if one contains a newline.
+  const [root, gitDir, commonDir] =
+    paths.length === 3
+      ? paths
+      : [
+          revParse(git, "--show-toplevel"),
+          revParse(git, "--git-dir"),
+          revParse(git, "--git-common-dir"),
+        ];
+  if (gitDir && commonDir && basename(commonDir) === ".git") {
+    const common = resolve(commonDir);
+    if (dirname(resolve(gitDir)) === join(common, "worktrees")) return basename(dirname(common));
+  }
+  return root ? basename(root) : null;
+}
+
+function revParse(git: string, ...args: string[]): string | null {
   const result = Bun.spawnSync({
-    cmd: ["git", "rev-parse", "--show-toplevel"],
+    cmd: [git, "rev-parse", ...args],
     cwd: process.cwd(),
     stdout: "pipe",
     stderr: "ignore",
   });
   if (result.exitCode !== 0) return null;
-  const root = result.stdout.toString().trim();
-  return root ? basename(root) : null;
+  const output = result.stdout.toString();
+  return (process.platform === "win32" ? output.replaceAll("\r\n", "\n") : output).replace(/\n$/, "");
 }
 
 function runWithPapercuts(

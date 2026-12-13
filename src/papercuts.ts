@@ -178,6 +178,11 @@ export class Papercuts {
     };
   } {
     this.#validatePage(limit, offset);
+    // Keep the cursor, totals, and all three streams on the same SQLite snapshot.
+    return this.#database.transaction(() => this.#readInbox(consumer, limit, offset)).deferred();
+  }
+
+  #readInbox(consumer: string, limit: number, offset: number) {
     const cursor =
       this.#database
         .query<{ cursor: number }, [string]>("SELECT cursor FROM consumers WHERE id = ?")
@@ -245,6 +250,10 @@ export class Papercuts {
     offset = 0,
   ): { clusters: Cluster[]; page: Page & { total: number } } {
     this.#validatePage(limit, offset);
+    return this.#database.transaction(() => this.#readClusters(statuses, limit, offset)).deferred();
+  }
+
+  #readClusters(statuses: ClusterStatus[] | undefined, limit: number, offset: number) {
     const paddedStatuses: [string, string, string] = [
       statuses?.[0] ?? "",
       statuses?.[1] ?? "",
@@ -293,9 +302,9 @@ export class Papercuts {
     }
 
     const clusterId = `clu_${crypto.randomUUID()}`;
-    const now = new Date().toISOString();
-    this.#database.transaction(() => {
+    const cluster = this.#database.transaction(() => {
       this.#validateAttach(ids, clusterId);
+      const now = new Date().toISOString();
       this.#database
         .prepare(
           `INSERT INTO clusters
@@ -304,31 +313,32 @@ export class Papercuts {
         )
         .run({ id: clusterId, title: normalizedTitle, now });
       this.#attach(clusterId, ids, now);
+      return this.#requireCluster(clusterId);
     }).immediate();
 
-    return { cluster: this.#requireCluster(clusterId), changed: true };
+    return { cluster, changed: true };
   }
 
   addOccurrences(
     clusterId: string,
     occurrenceIds: string[],
   ): { clusterId: string; added: string[]; unchanged: string[] } {
-    const cluster = this.#requireClusterRow(clusterId);
-    if (cluster.status === "dismissed") {
-      throw new PapercutsError("CLUSTER_DISMISSED", `Cluster '${clusterId}' is dismissed`);
-    }
     const ids = unique(occurrenceIds);
     const added: string[] = [];
     const unchanged: string[] = [];
-    const now = new Date().toISOString();
 
     this.#database.transaction(() => {
+      const cluster = this.#requireClusterRow(clusterId);
+      if (cluster.status === "dismissed") {
+        throw new PapercutsError("CLUSTER_DISMISSED", `Cluster '${clusterId}' is dismissed`);
+      }
       this.#validateAttach(ids, clusterId);
       for (const occurrenceId of ids) {
         const membership = this.#membershipFor(occurrenceId);
         if (membership === clusterId) unchanged.push(occurrenceId);
         else added.push(occurrenceId);
       }
+      const now = new Date().toISOString();
       this.#attach(clusterId, added, now);
       if (added.length > 0) this.#touchCluster(clusterId, now);
     }).immediate();
@@ -381,21 +391,21 @@ export class Papercuts {
     into: string,
     fromIds: string[],
   ): { into: string; merged: string[]; unchanged: string[]; movedOccurrenceIds: string[] } {
-    const target = this.#requireClusterRow(into);
-    if (target.status === "dismissed") {
-      throw new PapercutsError("CLUSTER_DISMISSED", `Target cluster '${into}' is dismissed`);
-    }
     const sources = unique(fromIds);
-    if (sources.includes(into)) {
-      throw new PapercutsError("INVALID_CLUSTER_MERGE", "A cluster cannot be merged into itself");
-    }
 
     const merged: string[] = [];
     const unchanged: string[] = [];
     const movedOccurrenceIds: string[] = [];
-    const now = new Date().toISOString();
 
     this.#database.transaction(() => {
+      const target = this.#requireClusterRow(into);
+      if (target.status === "dismissed") {
+        throw new PapercutsError("CLUSTER_DISMISSED", `Target cluster '${into}' is dismissed`);
+      }
+      if (sources.includes(into)) {
+        throw new PapercutsError("INVALID_CLUSTER_MERGE", "A cluster cannot be merged into itself");
+      }
+      const now = new Date().toISOString();
       for (const sourceId of sources) {
         const source = this.#requireClusterRow(sourceId);
         if (source.status === "dismissed" && source.merged_into === into) {
@@ -437,26 +447,34 @@ export class Papercuts {
     clusterId: string,
     reason: string,
   ): { clusterId: string; status: "dismissed"; changed: boolean } {
-    const cluster = this.#requireClusterRow(clusterId);
-    const normalizedReason = this.#normalizeReason(reason);
-    if (cluster.status === "dismissed" && cluster.dismissal_reason === normalizedReason) {
-      return { clusterId, status: "dismissed", changed: false };
-    }
-    const now = new Date().toISOString();
-    this.#database
-      .prepare(
-        `UPDATE clusters
-         SET status = 'dismissed', dismissal_reason = ?, merged_into = NULL, updated_at = ?
-         WHERE id = ?`,
-      )
-      .run(normalizedReason, now, clusterId);
-    return { clusterId, status: "dismissed", changed: true };
+    const changed = this.#database.transaction(() => {
+      const cluster = this.#requireClusterRow(clusterId);
+      const normalizedReason = this.#normalizeReason(reason);
+      if (cluster.status === "dismissed" && cluster.dismissal_reason === normalizedReason) {
+        return false;
+      }
+      const now = new Date().toISOString();
+      this.#database
+        .prepare(
+          `UPDATE clusters
+           SET status = 'dismissed', dismissal_reason = ?, merged_into = NULL, updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(normalizedReason, now, clusterId);
+      return true;
+    }).immediate();
+    return { clusterId, status: "dismissed", changed };
   }
 
   linkTicket(
     clusterId: string,
     ticket: TicketLink,
   ): { clusterId: string; status: "ticketed"; ticket: TicketLink; changed: boolean } {
+    const result = this.#database.transaction(() => this.#linkTicket(clusterId, ticket)).immediate();
+    return { clusterId, status: "ticketed", ...result };
+  }
+
+  #linkTicket(clusterId: string, ticket: TicketLink) {
     const cluster = this.#requireClusterRow(clusterId);
     const normalizedTicket = this.#normalizeTicket(ticket);
     if (cluster.status === "dismissed") {
@@ -474,7 +492,7 @@ export class Papercuts {
         );
       }
       if (current.url === normalizedTicket.url && cluster.status === "ticketed") {
-        return { clusterId, status: "ticketed", ticket: current, changed: false };
+        return { ticket: current, changed: false };
       }
     }
     const linkedElsewhere = this.#database
@@ -490,22 +508,20 @@ export class Papercuts {
     }
 
     const now = new Date().toISOString();
-    this.#database.transaction(() => {
-      this.#database
-        .prepare(
-          `INSERT INTO cluster_tickets (cluster_id, provider, ticket_id, url, linked_at)
-           VALUES ($clusterId, $provider, $ticketId, $url, $now)
-           ON CONFLICT(cluster_id) DO UPDATE SET url = excluded.url, linked_at = excluded.linked_at`,
-        )
-        .run({ clusterId, ...normalizedTicket, now });
-      this.#database
-        .prepare(
-          "UPDATE clusters SET status = 'ticketed', dismissal_reason = NULL, updated_at = ? WHERE id = ?",
-        )
-        .run(now, clusterId);
-    }).immediate();
+    this.#database
+      .prepare(
+        `INSERT INTO cluster_tickets (cluster_id, provider, ticket_id, url, linked_at)
+         VALUES ($clusterId, $provider, $ticketId, $url, $now)
+         ON CONFLICT(cluster_id) DO UPDATE SET url = excluded.url, linked_at = excluded.linked_at`,
+      )
+      .run({ clusterId, ...normalizedTicket, now });
+    this.#database
+      .prepare(
+        "UPDATE clusters SET status = 'ticketed', dismissal_reason = NULL, updated_at = ? WHERE id = ?",
+      )
+      .run(now, clusterId);
 
-    return { clusterId, status: "ticketed", ticket: normalizedTicket, changed: true };
+    return { ticket: normalizedTicket, changed: true };
   }
 
   setDisposition(
